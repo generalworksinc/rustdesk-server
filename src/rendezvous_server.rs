@@ -54,7 +54,14 @@ const REG_TIMEOUT: i64 = 30_000;
 const WS_HEARTBEAT_MS: u64 = 10_000;
 const WS_REGISTERED_IDLE_MS: u64 = 60_000;
 const WS_UNREGISTERED_IDLE_MS: u64 = 30_000;
+const WS_SEND_TIMEOUT_MS: u64 = 5_000;
 static WS_CONN_SEQ: AtomicU64 = AtomicU64::new(0);
+lazy_static::lazy_static! {
+    // Each WebSocket connection runs in its own task, so two registrations of one id could
+    // otherwise interleave between the key check and the update. Registrations are once per
+    // connection, so one lock for all of them costs nothing.
+    static ref WS_REGISTER_LOCK: Mutex<()> = Mutex::new(());
+}
 type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
 type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
 enum Sink {
@@ -1409,6 +1416,14 @@ impl RendezvousServer {
                         if sink.is_none() {
                             break;
                         }
+                        let _serial = WS_REGISTER_LOCK.lock().await;
+                        // A connection that lost its registration to a newer one must not
+                        // take it back with a late RegisterPk.
+                        if let Some(peer) = &registered {
+                            if !Self::ws_owns(peer, conn).await {
+                                break;
+                            }
+                        }
                         let route = PeerRoute::Ws { conn, tx: route_tx.clone() };
                         let res = match self.register_pk(rk, addr, route, true).await {
                             None => continue,
@@ -1458,11 +1473,20 @@ impl RendezvousServer {
         sink
     }
 
+    /// False if the send fails or the peer stops reading, so a stalled connection closes
+    /// instead of holding the registration.
     async fn ws_send(sink: &mut Option<Sink>, bytes: Bytes) -> bool {
         match sink {
-            Some(Sink::Ws(ws)) => ws.send(tungstenite::Message::Binary(bytes)).await.is_ok(),
+            Some(Sink::Ws(ws)) => matches!(
+                timeout(WS_SEND_TIMEOUT_MS, ws.send(tungstenite::Message::Binary(bytes))).await,
+                Ok(Ok(()))
+            ),
             _ => false,
         }
+    }
+
+    async fn ws_owns(peer: &LockPeer, conn: u64) -> bool {
+        matches!(peer.read().await.route, PeerRoute::Ws { conn: c, .. } if c == conn)
     }
 
     /// Renews the registration if this connection still owns it. False once the peer has

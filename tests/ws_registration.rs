@@ -283,3 +283,30 @@ async fn plain_tcp_port_still_refuses_register_pk() {
         Ok(register_pk_response::Result::NOT_SUPPORT)
     );
 }
+
+#[tokio::test]
+async fn a_late_register_pk_on_the_old_connection_does_not_take_the_peer_back() {
+    let hbbs = start_hbbs().await;
+    let mut old = ws_register(&hbbs, "wspeer07", "203.0.113.5").await;
+    let mut new = ws_register(&hbbs, "wspeer07", "203.0.113.5").await;
+
+    old.send(WsMessage::Binary(register_pk("wspeer07").into())).await.unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match old.next().await {
+                Some(Ok(WsMessage::Binary(b))) if b.is_empty() => {}
+                Some(Ok(WsMessage::Binary(b))) => {
+                    panic!("old connection got {:?}", RendezvousMessage::parse_from_bytes(&b))
+                }
+                Some(Ok(_)) => {}
+                _ => return,
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "hbbs closes the connection that lost the registration");
+
+    operator_request(&hbbs, punch_hole_request(&hbbs, "wspeer07")).await;
+    let got = ws_next(&mut new, Duration::from_secs(5)).await.expect("PunchHole");
+    assert!(got.has_punch_hole());
+}

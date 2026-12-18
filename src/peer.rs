@@ -168,8 +168,15 @@ impl PeerMap {
                 // disabled: v.status == Some(0),
                 ..Default::default()
             };
-            let peer = Arc::new(RwLock::new(peer));
-            self.map.write().await.insert(id.to_owned(), peer.clone());
+            // Another task may have loaded or registered this id while the DB was read; keep
+            // its entry so a registration is never replaced by a stale copy.
+            let peer = self
+                .map
+                .write()
+                .await
+                .entry(id.to_owned())
+                .or_insert_with(|| Arc::new(RwLock::new(peer)))
+                .clone();
             return Some(peer);
         }
         None
