@@ -4,7 +4,7 @@ use hbb_common::{
     bytes::Bytes,
     log,
     rendezvous_proto::*,
-    tokio::sync::{Mutex, RwLock},
+    tokio::sync::{mpsc, Mutex, RwLock},
     ResultType,
 };
 use serde_derive::{Deserialize, Serialize};
@@ -32,8 +32,23 @@ pub(crate) struct PeerInfo {
     pub(crate) ip: String,
 }
 
+/// Where messages for a peer go. A peer that registered over WebSocket is reached only
+/// through its registration connection: its `socket_addr` is the proxy-facing address,
+/// so a UDP datagram there would go nowhere useful.
+#[derive(Debug, Default)]
+pub(crate) enum PeerRoute {
+    #[default]
+    Udp,
+    Ws {
+        conn: u64,
+        tx: mpsc::UnboundedSender<Bytes>,
+    },
+    WsClosed,
+}
+
 pub(crate) struct Peer {
     pub(crate) socket_addr: SocketAddr,
+    pub(crate) route: PeerRoute,
     pub(crate) last_reg_time: Instant,
     pub(crate) guid: Vec<u8>,
     pub(crate) uuid: Bytes,
@@ -48,6 +63,7 @@ impl Default for Peer {
     fn default() -> Self {
         Self {
             socket_addr: "0.0.0.0:0".parse().unwrap(),
+            route: PeerRoute::Udp,
             last_reg_time: get_expired_time(),
             guid: Vec::new(),
             uuid: Bytes::new(),
@@ -101,11 +117,13 @@ impl PeerMap {
         uuid: Bytes,
         pk: Bytes,
         ip: String,
+        route: PeerRoute,
     ) -> register_pk_response::Result {
         log::info!("update_pk {} {:?} {:?} {:?}", id, addr, uuid, pk);
         let (info_str, guid) = {
             let mut w = peer.write().await;
             w.socket_addr = addr;
+            w.route = route;
             w.uuid = uuid.clone();
             w.pk = pk.clone();
             w.last_reg_time = Instant::now();
