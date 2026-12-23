@@ -1,0 +1,72 @@
+name: cit-hbbs
+
+# Tests the WebSocket registration patch on pull requests to gw-master and on gw-master itself.
+# A release is started by hand (Run workflow on gw-master, with the tag to create) and builds
+# only the static arm64 hbbs our server runs.
+on:
+  push:
+    branches: ['gw-master']
+  pull_request:
+    branches: ['gw-master']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to create, e.g. cit-1.1.17-ws3. Empty runs only the tests.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --lib --test ws_registration
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+    needs: test
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: write
+    steps:
+      - name: Check the tag and the branch
+        run: |
+          [ "$GITHUB_REF" = refs/heads/gw-master ] || { echo "release only from gw-master, not $GITHUB_REF"; exit 1; }
+          [[ "$TAG" =~ ^cit-[0-9]+\.[0-9]+\.[0-9]+-ws[0-9]+$ ]] || { echo "tag must look like cit-1.1.17-ws3: $TAG"; exit 1; }
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then echo "tag $TAG already exists"; exit 1; fi
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-unknown-linux-musl
+      - run: cargo build --release --bin hbbs --target aarch64-unknown-linux-musl
+        env:
+          CC_aarch64_unknown_linux_musl: musl-gcc
+      - name: Package
+        run: |
+          mkdir dist
+          cp target/aarch64-unknown-linux-musl/release/hbbs dist/hbbs-linux-arm64
+          file dist/hbbs-linux-arm64
+          cd dist && sha256sum hbbs-linux-arm64 > hbbs-linux-arm64.sha256 && cat hbbs-linux-arm64.sha256
+      - run: |
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --notes "hbbs with WebSocket registration, built from $GITHUB_SHA on gw-master. See CIT-WEBSOCKET.md."
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
