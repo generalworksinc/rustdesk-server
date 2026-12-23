@@ -35,5 +35,10 @@ Licence: AGPL-3.0, as upstream.
 - To follow upstream, sync `master` (`gh repo sync generalworksinc/rustdesk-server --branch master`),
   then merge `master` into `gw-master` through a pull request so CI runs the tests on the result.
   Merge rather than rebase, so released tags stay in the history of `gw-master`.
-- A release is a `cit-<upstream version>-ws<n>` tag on a `gw-master` commit. The workflow builds
-  the static arm64 hbbs and publishes it with its sha256.
+- CI runs the tests on pull requests to `gw-master` and on pushes to `gw-master`. Topic branches
+  get them once their pull request is open.
+- A release is made by hand: run the `cit-hbbs` workflow on `gw-master` with the tag to create
+  (`cit-<upstream version>-ws<n>`, e.g. `gh workflow run cit-hbbs --ref gw-master -f tag=cit-1.1.17-ws3`).
+  It runs the tests, builds only the static arm64 hbbs our server runs, creates the tag on that
+  commit and publishes the binary with its sha256. Pushing a tag builds nothing.
+- Upstream's `build.yaml` (every platform and Docker images) is disabled in this fork.
