@@ -3,7 +3,7 @@ name: cit-hbbs
 # Tests the WebSocket registration patch and, on a cit-* tag, publishes a static arm64 hbbs.
 on:
   push:
-    branches: ['cit/**']
+    branches: ['gw-master', 'cit/**']
     tags: ['cit-*']
   pull_request:
   workflow_dispatch:

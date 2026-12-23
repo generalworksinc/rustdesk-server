@@ -26,3 +26,14 @@ The plain TCP port still refuses RegisterPk, and the UDP path is unchanged.
 `tests/ws_registration.rs` runs the built hbbs and checks each point above.
 
 Licence: AGPL-3.0, as upstream.
+
+## Branches and releases
+
+- `master` mirrors upstream `rustdesk/rustdesk-server` and never carries our commits.
+- `gw-master` is our line: upstream plus our patches. Changes reach it by pull request from a
+  topic branch (`cit/<topic>`).
+- To follow upstream, sync `master` (`gh repo sync generalworksinc/rustdesk-server --branch master`),
+  then merge `master` into `gw-master` through a pull request so CI runs the tests on the result.
+  Merge rather than rebase, so released tags stay in the history of `gw-master`.
+- A release is a `cit-<upstream version>-ws<n>` tag on a `gw-master` commit. The workflow builds
+  the static arm64 hbbs and publishes it with its sha256.
